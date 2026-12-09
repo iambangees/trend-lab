@@ -72,13 +72,19 @@
   <!-- ============ TREND PUPPET ============ -->
   <section id="tab-puppet">
     <div class="card">
-      <h2>1 · Your face</h2>
+      <h2>1 · Star of the stage</h2>
+      <div class="row" style="margin-top:0">
+        <button id="modeCharacter" type="button" class="on">🧍 Character</button>
+        <button id="modeCutout" type="button" class="ghost">✂️ Cut-out dancer</button>
+      </div>
+      <p class="note" style="margin-top:8px">Character puts your face on a chunky cartoon body. Cut-out removes the background from your photo so the whole of you dances, as one piece.</p>
       <div class="row">
         <button id="btnPupPick" type="button">Upload a photo</button>
         <button id="btnPupSample" type="button" class="ghost">Try the sample face</button>
       </div>
       <input type="file" id="pupFile" accept="image/*" style="display:none">
-      <p class="status" id="faceStatus">No photo yet — the puppet is wearing a smiley for now. Upload a photo and your face becomes its head.</p>
+      <p class="status" id="faceStatus">No photo yet — upload one to star on the stage.</p>
+      <p class="status" id="cutoutStatus" style="display:none"></p>
       <div id="faceSliders" style="display:none">
         <label class="lbl">Face position — left / right <input type="range" id="faceX" min="10" max="90" value="50" style="width:100%"></label>
         <label class="lbl">Face position — up / down <input type="range" id="faceY" min="10" max="90" value="40" style="width:100%"></label>
@@ -208,7 +214,7 @@
 
   <div class="card">
     <h2>Honest limits</h2>
-    <p class="note">The puppet is a cartoon — your face on a drawn body that follows the moves. This is not the realistic AI video apps that swap a real dancer's body for yours; those need big GPU models in the cloud, and nothing here pretends to be that. Pose tracking (for trend videos and the Copy-Cam score) runs a Google MediaPipe model entirely on your device, downloaded once from a CDN — if it can't load, the built-in dances, the side-by-side recorder and the editor still work, and the score simply says so. Recordings save as MP4 where your browser supports it and WebM everywhere else. Everything — photos, videos, camera — stays on your device; there is no server and nothing is uploaded.</p>
+    <p class="note">The stage has two modes, and neither is the realistic AI video that swaps a real dancer's body for yours — that needs big GPU models in the cloud, and nothing here pretends to be that. <strong>Character</strong> is a chunky cartoon body with your face for a head, bending at every joint to follow the moves. <strong>Cut-out</strong> is your whole photo with the background removed, moving as one piece: it travels, tilts and bounces along with the dancer, but its limbs don't bend, because it's still one flat picture — if the background can't be removed, your photo dances in a frame instead. Pose tracking (for trend videos and the Copy-Cam score), face-finding and background removal all run Google MediaPipe models entirely on your device, downloaded once from a CDN — if they can't load, the built-in dances, the side-by-side recorder and the editor still work, and the affected feature says so. Recordings save as MP4 where your browser supports it and WebM everywhere else. Everything — photos, videos, camera — stays on your device; there is no server and nothing is uploaded.</p>
   </div>
 
   <footer>

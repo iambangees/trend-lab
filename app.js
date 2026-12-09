@@ -21,9 +21,10 @@ var MP_VER = "0.10.14";
 var MP_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VER;
 var POSE_MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
 var FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+var SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite";
 var mpVision = null, mpFileset = null, mpLoading = null;
-var poseVideo = null, poseImage = null, faceDet = null;
-var poseFailed = false, faceFailed = false;
+var poseVideo = null, poseImage = null, faceDet = null, imageSeg = null;
+var poseFailed = false, faceFailed = false, segFailed = false;
 
 function loadVision() {
   if (mpVision) return Promise.resolve(mpVision);
@@ -75,6 +76,25 @@ function getFaceDetector() {
     });
   }).then(function (fd) { faceDet = fd; return fd; })
     .catch(function (e) { faceFailed = true; throw e; });
+}
+
+/* Person segmentation for the cut-out dancer. The selfie segmenter's
+   single confidence mask is the person's confidence (verified: 1.0 on
+   the person, 0 on the background). */
+function getImageSegmenter() {
+  if (imageSeg) return Promise.resolve(imageSeg);
+  if (segFailed) return Promise.reject(new Error("segmenter unavailable"));
+  return loadVision().then(function (vision) {
+    var opts = {
+      baseOptions: { modelAssetPath: SEG_MODEL, delegate: "GPU" },
+      runningMode: "IMAGE", outputConfidenceMasks: true
+    };
+    return vision.ImageSegmenter.createFromOptions(mpFileset, opts).catch(function () {
+      opts.baseOptions.delegate = "CPU";
+      return vision.ImageSegmenter.createFromOptions(mpFileset, opts);
+    });
+  }).then(function (s) { imageSeg = s; return s; })
+    .catch(function (e) { segFailed = true; throw e; });
 }
 
 /* ---------- recording helper ---------- */
@@ -131,6 +151,14 @@ var BG_STYLES = [
 var bodyColor = BODY_COLORS[0], bgStyle = BG_STYLES[0];
 var faceImg = null;               // canvas: square face crop
 var faceSrc = null;               // full uploaded photo (Image)
+var faceFor = null;               // photo the face crop was computed from
+var puppetMode = "character";     // "character" | "cutout"
+try { puppetMode = sessionStorage.getItem("tl-puppet-mode") === "cutout" ? "cutout" : "character"; } catch (e) {}
+var cutout = null;                // {canvas, hipX, topY, hipY, footY, framed}
+var cutoutFor = null;             // photo the cut-out was built from
+var cutoutBusy = false;
+var curRoot = null;               // smoothed root motion for the cut-out
+var lastPuppetMetrics = { headR: 0, shW: 0 };
 var motionSource = "dance";       // "dance" | "video"
 var danceId = "bounce";
 var danceStart = performance.now();
@@ -171,8 +199,7 @@ function applyManualFace() {
 }
 ["faceX", "faceY", "faceSize"].forEach(function (id) { $(id).addEventListener("input", applyManualFace); });
 
-function loadFacePhoto(img) {
-  faceSrc = img;
+function runFaceFlow(img) {
   $("faceStatus").textContent = "Looking for your face…";
   getFaceDetector().then(function (fd) {
     var res = fd.detect(img);
@@ -187,13 +214,128 @@ function loadFacePhoto(img) {
       applyManualFace();
       $("faceStatus").textContent = "No face spotted in that photo — the centre crop is on. Frame your face with the sliders below.";
     }
-    $("faceSliders").style.display = "";
+    faceFor = img;
+    if (puppetMode === "character") $("faceSliders").style.display = "";
   }).catch(function () {
     applyManualFace();
-    $("faceSliders").style.display = "";
+    faceFor = img;
+    if (puppetMode === "character") $("faceSliders").style.display = "";
     $("faceStatus").textContent = "The face-finder couldn't load (it downloads once from a CDN). Centre crop is on — frame your face with the sliders below.";
   });
 }
+
+/* --- cut-out building --- */
+/* Fallback when segmentation can't run or finds nobody: the whole photo
+   in a rounded frame becomes the dancer. */
+function framedCutout(img, why) {
+  var scale = Math.min(1, 1000 / img.naturalWidth);
+  var c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * scale);
+  c.height = Math.round(img.naturalHeight * scale);
+  var x = c.getContext("2d");
+  var r = Math.min(48, c.width * 0.06);
+  x.beginPath();
+  if (x.roundRect) x.roundRect(0, 0, c.width, c.height, r); else x.rect(0, 0, c.width, c.height);
+  x.clip();
+  x.drawImage(img, 0, 0, c.width, c.height);
+  x.strokeStyle = "#ffffff"; x.lineWidth = 10;
+  x.stroke();
+  cutout = { canvas: c, hipX: 0.5, topY: 0, hipY: 0.55, footY: 0.99, framed: true };
+  cutoutFor = img;
+  curRoot = null;
+  $("cutoutStatus").textContent = why || "The background couldn't be removed from that photo, so your whole photo dances in a frame instead.";
+}
+
+function buildCutout(img) {
+  if (cutoutBusy || cutoutFor === img) return;
+  cutoutBusy = true;
+  $("cutoutStatus").textContent = "Cutting you out of the photo — the cutting model downloads once, then it's quick…";
+  getImageSegmenter().then(function (seg) {
+    var res = seg.segment(img);
+    var mask = res && res.confidenceMasks && res.confidenceMasks[0];
+    if (!mask) throw new Error("segmenter returned no mask");
+    var mw = mask.width, mh = mask.height;
+    var conf = mask.getAsFloat32Array();
+    /* person coverage + bounding box from the confidence mask */
+    var minX = mw, minY = mh, maxX = -1, maxY = -1, hits = 0, total = 0;
+    for (var yy = 0; yy < mh; yy += 2) {
+      for (var xx = 0; xx < mw; xx += 2) {
+        total++;
+        if (conf[yy * mw + xx] > 0.5) {
+          hits++;
+          if (xx < minX) minX = xx; if (xx > maxX) maxX = xx;
+          if (yy < minY) minY = yy; if (yy > maxY) maxY = yy;
+        }
+      }
+    }
+    var frac = total ? hits / total : 0;
+    if (maxX < 0 || frac < 0.005 || frac > 0.995) {
+      framedCutout(img, "No person could be picked out of that photo, so your whole photo dances in a frame instead. A clearer, full-body photo usually cuts out cleanly.");
+      return;
+    }
+    /* alpha canvas from the confidence mask (soft ramp = soft edges) */
+    var maskC = document.createElement("canvas");
+    maskC.width = mw; maskC.height = mh;
+    var mctx = maskC.getContext("2d");
+    var id = mctx.createImageData(mw, mh);
+    for (var i = 0, n = mw * mh; i < n; i++) {
+      var a = (conf[i] - 0.35) / 0.3;
+      id.data[i * 4] = 255; id.data[i * 4 + 1] = 255; id.data[i * 4 + 2] = 255;
+      id.data[i * 4 + 3] = Math.round(255 * Math.max(0, Math.min(1, a)));
+    }
+    mctx.putImageData(id, 0, 0);
+    /* the cut-out itself, capped at 1000 px wide */
+    var scale = Math.min(1, 1000 / img.naturalWidth);
+    var c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    var x2 = c.getContext("2d");
+    x2.drawImage(img, 0, 0, c.width, c.height);
+    x2.globalCompositeOperation = "destination-in";
+    try { x2.filter = "blur(2px)"; } catch (e) {}
+    x2.drawImage(maskC, 0, 0, c.width, c.height);
+    try { x2.filter = "none"; } catch (e) {}
+    x2.globalCompositeOperation = "source-over";
+    cutout = {
+      canvas: c,
+      hipX: ((minX + maxX) / 2) / mw,
+      topY: minY / mh,
+      hipY: (minY + (maxY - minY) * 0.52) / mh,
+      footY: maxY / mh,
+      framed: false
+    };
+    cutoutFor = img;
+    curRoot = null;
+    $("cutoutStatus").textContent = "Cut-out ready — that's you, the whole photo, dancing as one piece. Pick the moves below.";
+  }).catch(function () {
+    framedCutout(img);
+  }).then(function () { cutoutBusy = false; });
+}
+
+function loadFacePhoto(img) {
+  faceSrc = img;
+  if (puppetMode === "cutout") {
+    $("faceStatus").textContent = "Photo loaded — making your cut-out…";
+    buildCutout(img);
+  } else {
+    runFaceFlow(img);
+  }
+}
+
+/* --- puppet mode switch (Character / Cut-out) --- */
+function setPuppetMode(m) {
+  puppetMode = m;
+  try { sessionStorage.setItem("tl-puppet-mode", m); } catch (e) {}
+  $("modeCharacter").className = m === "character" ? "on" : "ghost";
+  $("modeCutout").className = m === "cutout" ? "on" : "ghost";
+  $("cutoutStatus").style.display = m === "cutout" ? "" : "none";
+  $("faceSliders").style.display = (m === "character" && faceFor && faceFor === faceSrc) ? "" : "none";
+  if (!faceSrc) return;
+  if (m === "cutout" && cutoutFor !== faceSrc) buildCutout(faceSrc);
+  if (m === "character" && faceFor !== faceSrc) runFaceFlow(faceSrc);
+}
+$("modeCharacter").addEventListener("click", function () { setPuppetMode("character"); });
+$("modeCutout").addEventListener("click", function () { setPuppetMode("cutout"); });
 $("btnPupPick").addEventListener("click", function () { $("pupFile").click(); });
 $("pupFile").addEventListener("change", function () {
   var f = this.files && this.files[0]; if (!f) return;
@@ -240,6 +382,7 @@ $("pupTrendFile").addEventListener("change", function () {
 });
 
 /* --- puppet drawing --- */
+var SKIN = "#c68642", TROUSERS = "#2b3040", SHOE = "#14161c";
 function drawBackground(ctx, w, h) {
   if (bgStyle.type === "grad") {
     var g = ctx.createLinearGradient(0, 0, 0, h);
@@ -248,10 +391,23 @@ function drawBackground(ctx, w, h) {
   } else ctx.fillStyle = bgStyle.color;
   ctx.fillRect(0, 0, w, h);
 }
-function seg(ctx, a, b, width, color) {
+/* A tapered limb segment: a filled quad from width w1 at a to w2 at b,
+   with round joint circles at both ends — reads as a chunky cartoon
+   limb, not a stick. */
+function limbSeg(ctx, a, b, w1, w2, color) {
   if (!a || !b) return;
-  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "round";
-  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  var dx = b.x - a.x, dy = b.y - a.y;
+  var len = Math.hypot(dx, dy) || 1;
+  var nx = -dy / len, ny = dx / len;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(a.x + nx * w1 / 2, a.y + ny * w1 / 2);
+  ctx.lineTo(b.x + nx * w2 / 2, b.y + ny * w2 / 2);
+  ctx.lineTo(b.x - nx * w2 / 2, b.y - ny * w2 / 2);
+  ctx.lineTo(a.x - nx * w1 / 2, a.y - ny * w1 / 2);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.arc(a.x, a.y, w1 / 2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(b.x, b.y, w2 / 2, 0, Math.PI * 2); ctx.fill();
 }
 function drawPuppet(ctx, pose, w, h, tSec) {
   drawBackground(ctx, w, h);
@@ -265,22 +421,52 @@ function drawPuppet(ctx, pose, w, h, tSec) {
   var shC = { x: (lSh.x + rSh.x) / 2, y: (lSh.y + rSh.y) / 2 };
   var hipC = { x: (lHip.x + rHip.x) / 2, y: (lHip.y + rHip.y) / 2 };
   var shW = Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y);
-  var limb = Math.max(14, shW * 0.20), torsoW = Math.max(20, shW * 0.46);
-  /* floor shadow */
+  var thighW = Math.max(24, shW * 0.34), shinW = thighW * 0.84;
+  var upperArmW = Math.max(22, shW * 0.30), foreArmW = upperArmW * 0.82;
+  /* floor shadow under the feet */
+  var footY = Math.max(lAn ? lAn.y : 0, rAn ? rAn.y : 0);
   ctx.fillStyle = "rgba(0,0,0,.25)";
-  ctx.beginPath(); ctx.ellipse(hipC.x, h * 0.965, shW * 0.9, h * 0.016, 0, 0, Math.PI * 2); ctx.fill();
-  /* legs */
-  seg(ctx, lHip, lKn, limb, bodyColor); seg(ctx, lKn, lAn, limb, bodyColor);
-  seg(ctx, rHip, rKn, limb, bodyColor); seg(ctx, rKn, rAn, limb, bodyColor);
-  /* torso */
-  seg(ctx, shC, hipC, torsoW, bodyColor);
-  /* arms */
-  seg(ctx, lSh, lEl, limb, bodyColor); seg(ctx, lEl, lWr, limb, bodyColor);
-  seg(ctx, rSh, rEl, limb, bodyColor); seg(ctx, rEl, rWr, limb, bodyColor);
-  /* neck + head */
-  var headR = Math.max(30, shW * 0.62);
-  var headC = nose ? { x: nose.x, y: nose.y + headR * 0.25 } : { x: shC.x, y: shC.y - headR * 1.1 };
-  seg(ctx, shC, headC, limb * 0.8, bodyColor);
+  ctx.beginPath(); ctx.ellipse(hipC.x, Math.min(h * 0.97, footY + shW * 0.14), shW * 0.95, h * 0.016, 0, 0, Math.PI * 2); ctx.fill();
+  /* legs: trousers, then shoes */
+  limbSeg(ctx, lHip, lKn, thighW, shinW, TROUSERS);
+  limbSeg(ctx, lKn, lAn, shinW, shinW * 0.8, TROUSERS);
+  limbSeg(ctx, rHip, rKn, thighW, shinW, TROUSERS);
+  limbSeg(ctx, rKn, rAn, shinW, shinW * 0.8, TROUSERS);
+  [lAn, rAn].forEach(function (an) {
+    if (!an) return;
+    ctx.fillStyle = SHOE;
+    ctx.beginPath(); ctx.ellipse(an.x + thighW * 0.18, an.y, thighW * 0.78, thighW * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+  });
+  /* torso: a filled, slightly tapered shirt shape, stroked thick in the
+     same colour so the silhouette rounds off */
+  var sL = { x: shC.x + (lSh.x - shC.x) * 1.28, y: shC.y + (lSh.y - shC.y) * 1.28 };
+  var sR = { x: shC.x + (rSh.x - shC.x) * 1.28, y: shC.y + (rSh.y - shC.y) * 1.28 };
+  var hL = { x: hipC.x + (lHip.x - hipC.x) * 1.4, y: hipC.y + (lHip.y - hipC.y) * 1.4 };
+  var hR = { x: hipC.x + (rHip.x - hipC.x) * 1.4, y: hipC.y + (rHip.y - hipC.y) * 1.4 };
+  ctx.fillStyle = bodyColor;
+  ctx.strokeStyle = bodyColor;
+  ctx.lineWidth = thighW * 0.55; ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(sL.x, sL.y);
+  ctx.quadraticCurveTo((sL.x + hL.x) / 2 - shW * 0.05, (sL.y + hL.y) / 2, hL.x, hL.y);
+  ctx.lineTo(hR.x, hR.y);
+  ctx.quadraticCurveTo((sR.x + hR.x) / 2 + shW * 0.05, (sR.y + hR.y) / 2, sR.x, sR.y);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  /* arms: shirt sleeves, skin forearms, round hands */
+  limbSeg(ctx, lSh, lEl, upperArmW, foreArmW, bodyColor);
+  limbSeg(ctx, lEl, lWr, foreArmW, foreArmW * 0.8, SKIN);
+  limbSeg(ctx, rSh, rEl, upperArmW, foreArmW, bodyColor);
+  limbSeg(ctx, rEl, rWr, foreArmW, foreArmW * 0.8, SKIN);
+  [lWr, rWr].forEach(function (wr) {
+    if (!wr) return;
+    ctx.fillStyle = SKIN;
+    ctx.beginPath(); ctx.arc(wr.x, wr.y, foreArmW * 0.62, 0, Math.PI * 2); ctx.fill();
+  });
+  /* neck + head (the head is ~35% bigger than v1's stickman) */
+  var headR = Math.max(40, shW * 0.84);
+  var headC = nose ? { x: nose.x, y: nose.y + headR * 0.22 } : { x: shC.x, y: shC.y - headR * 1.15 };
+  limbSeg(ctx, shC, { x: headC.x, y: headC.y + headR * 0.55 }, headR * 0.36, headR * 0.30, SKIN);
+  lastPuppetMetrics = { headR: headR, shW: shW };
   ctx.save();
   ctx.beginPath(); ctx.arc(headC.x, headC.y, headR, 0, Math.PI * 2); ctx.clip();
   if (faceImg) ctx.drawImage(faceImg, headC.x - headR, headC.y - headR, headR * 2, headR * 2);
@@ -295,6 +481,45 @@ function drawPuppet(ctx, pose, w, h, tSec) {
   ctx.restore();
   ctx.strokeStyle = "#ffffff"; ctx.lineWidth = Math.max(4, headR * 0.07);
   ctx.beginPath(); ctx.arc(headC.x, headC.y, headR, 0, Math.PI * 2); ctx.stroke();
+}
+
+/* --- cut-out dancer drawing ---
+   The whole cut-out picture moves as one piece: its hip anchor follows
+   the dancer's hip centre, its height follows the dancer's body height,
+   it tilts with the shoulder line and hops a little when knees bend. */
+function drawCutoutDancer(ctx, pose, w, h) {
+  drawBackground(ctx, w, h);
+  if (!cutout) {
+    ctx.fillStyle = "rgba(255,255,255,.88)";
+    ctx.font = "700 32px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("Upload a photo above", w / 2, h / 2 - 24);
+    ctx.font = "600 26px system-ui, sans-serif";
+    ctx.fillText("and you'll be cut out to dance here", w / 2, h / 2 + 24);
+    return;
+  }
+  var m = H.rootMotionFromPose(pose);
+  if (m) curRoot = H.lerpRootMotion(curRoot, m, 0.35);
+  if (!curRoot) curRoot = { x: 0.5, y: 0.52, scale: 1, tilt: 0, bounce: 0 };
+  var span = Math.max(0.08, cutout.footY - cutout.topY);
+  var dh = (curRoot.scale * h * 0.86) / span;
+  var dw = dh * (cutout.canvas.width / cutout.canvas.height);
+  /* a framed photo is fully opaque, so keep it inside the stage width;
+     a real cut-out is mostly transparent and may safely overflow */
+  if (cutout.framed && dw > w * 0.96) {
+    dw = w * 0.96;
+    dh = dw * (cutout.canvas.height / cutout.canvas.width);
+  }
+  var hx = curRoot.x * w;
+  var hy = curRoot.y * h - curRoot.bounce * h * 0.035;
+  /* shadow under the feet */
+  var feetY = hy + (cutout.footY - cutout.hipY) * dh;
+  ctx.fillStyle = "rgba(0,0,0,.25)";
+  ctx.beginPath(); ctx.ellipse(hx, Math.min(h * 0.985, feetY + dh * 0.012), dw * 0.30, h * 0.014, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(curRoot.tilt * 0.9);
+  ctx.drawImage(cutout.canvas, -cutout.hipX * dw, -cutout.hipY * dh, dw, dh);
+  ctx.restore();
 }
 
 function puppetFrame(now) {
@@ -317,7 +542,8 @@ function puppetFrame(now) {
     target = H.dancePose(danceId, tSec);
   }
   if (target) curPose = H.lerpPose(curPose, target, motionSource === "dance" ? 0.55 : 0.35);
-  drawPuppet(sctx, curPose, stage.width, stage.height, tSec);
+  if (puppetMode === "cutout") drawCutoutDancer(sctx, curPose, stage.width, stage.height);
+  else drawPuppet(sctx, curPose, stage.width, stage.height, tSec);
   if (motionSource === "video" && $("chkPip").checked && pupVideoEl.readyState >= 2) {
     var pw = 216, ph = pw * (pupVideoEl.videoHeight / Math.max(1, pupVideoEl.videoWidth));
     sctx.drawImage(pupVideoEl, stage.width - pw - 18, stage.height - ph - 18, pw, ph);
@@ -326,6 +552,7 @@ function puppetFrame(now) {
   }
   requestAnimationFrame(puppetFrame);
 }
+setPuppetMode(puppetMode);
 requestAnimationFrame(puppetFrame);
 wireRecordButton($("btnPupRecord"), stage, $("pupRecStatus"), $("pupPreviewWrap"), $("pupPreview"), $("pupDownload"), "trendlab-puppet");
 
@@ -654,6 +881,21 @@ window.__trendlab = {
   helpers: H,
   getPoseLandmarker: getPoseLandmarker,
   getFaceDetector: getFaceDetector,
+  getImageSegmenter: getImageSegmenter,
+  puppet: {
+    setMode: setPuppetMode,
+    mode: function () { return puppetMode; },
+    metrics: function () { return lastPuppetMetrics; },
+    cutoutState: function () {
+      return {
+        has: !!cutout,
+        framed: !!(cutout && cutout.framed),
+        busy: cutoutBusy,
+        root: curRoot ? { x: curRoot.x, y: curRoot.y, scale: curRoot.scale, tilt: curRoot.tilt, bounce: curRoot.bounce } : null,
+        status: $("cutoutStatus").textContent
+      };
+    }
+  },
   editor: {
     load: edLoad,
     setFilter: function (name) { edFilter = Object.assign({}, H.FILTER_PRESETS[name]); syncSliders(); edRender(); },

@@ -180,6 +180,64 @@
     return d.pose(t || 0);
   }
 
+  /* ---------------- cut-out root motion ----------------
+     The cut-out dancer is one flat picture, so instead of joints it is
+     driven by whole-body motion derived from a pose: where the hips are
+     (stage position), how tall the body stands (scale), how the shoulder
+     line tilts, and how bent the knees are (bounce). A neutral standing
+     pose (basePose) yields { x: 0.5, y: 0.52, scale: 1, tilt: 0,
+     bounce: ~0 }. Returns null when the pose lacks hips or shoulders. */
+
+  var REF_BODY_H = 0.76; /* nose→ankle span of basePose() */
+
+  /* Knee bend for one leg: perpendicular distance of the knee from the
+     straight hip→ankle line, normalised by the leg's path length.
+     0 = perfectly straight leg. */
+  function kneeBend(hip, knee, ankle) {
+    if (!hip || !knee || !ankle) return 0;
+    var path = dist(hip, knee) + dist(knee, ankle);
+    if (!(path > 0.0001)) return 0;
+    var dx = ankle.x - hip.x, dy = ankle.y - hip.y;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (!(len > 0.0001)) return 0;
+    var cross = Math.abs(dx * (knee.y - hip.y) - dy * (knee.x - hip.x));
+    return (cross / len) / path;
+  }
+
+  function rootMotionFromPose(pose) {
+    if (!pose || !pose.leftHip || !pose.rightHip || !pose.leftShoulder || !pose.rightShoulder) return null;
+    var hipC = mid(pose.leftHip, pose.rightHip);
+    var shC = mid(pose.leftShoulder, pose.rightShoulder);
+    var tilt = Math.atan2(pose.rightShoulder.y - pose.leftShoulder.y,
+                          pose.rightShoulder.x - pose.leftShoulder.x);
+    var headY = pose.nose ? pose.nose.y : shC.y - 0.12;
+    var ankY = null;
+    if (pose.leftAnkle && pose.rightAnkle) ankY = (pose.leftAnkle.y + pose.rightAnkle.y) / 2;
+    else if (pose.leftAnkle) ankY = pose.leftAnkle.y;
+    else if (pose.rightAnkle) ankY = pose.rightAnkle.y;
+    var scale = 1;
+    if (ankY != null) {
+      var bodyH = ankY - headY;
+      if (bodyH > 0.05) scale = Math.max(0.5, Math.min(1.6, bodyH / REF_BODY_H));
+    }
+    var bend = (kneeBend(pose.leftHip, pose.leftKnee, pose.leftAnkle) +
+                kneeBend(pose.rightHip, pose.rightKnee, pose.rightAnkle)) / 2;
+    var bounce = Math.max(0, Math.min(1, bend * 2.2));
+    return { x: hipC.x, y: hipC.y, scale: scale, tilt: tilt, bounce: bounce };
+  }
+
+  function lerpRootMotion(a, b, alpha) {
+    if (!b) return a ? { x: a.x, y: a.y, scale: a.scale, tilt: a.tilt, bounce: a.bounce } : null;
+    if (!a) return { x: b.x, y: b.y, scale: b.scale, tilt: b.tilt, bounce: b.bounce };
+    return {
+      x: a.x + (b.x - a.x) * alpha,
+      y: a.y + (b.y - a.y) * alpha,
+      scale: a.scale + (b.scale - a.scale) * alpha,
+      tilt: a.tilt + (b.tilt - a.tilt) * alpha,
+      bounce: a.bounce + (b.bounce - a.bounce) * alpha
+    };
+  }
+
   /* ---------------- face crop ----------------
      box: MediaPipe FaceDetector bounding box in pixels {x, y, w, h}.
      Returns a square crop rect in pixels, expanded around the face and
@@ -282,6 +340,7 @@
     JOINTS: JOINTS, MAIN_JOINTS: MAIN_JOINTS, LM_INDEX: LM_INDEX,
     landmarksToPose: landmarksToPose, clonePose: clonePose, lerpPose: lerpPose,
     normalizePose: normalizePose, poseScore: poseScore,
+    kneeBend: kneeBend, rootMotionFromPose: rootMotionFromPose, lerpRootMotion: lerpRootMotion,
     DANCES: DANCES, dancePose: dancePose, basePose: basePose,
     faceCropFromBox: faceCropFromBox, manualFaceCrop: manualFaceCrop,
     NEUTRAL_FILTER: NEUTRAL_FILTER, FILTER_PRESETS: FILTER_PRESETS,
