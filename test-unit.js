@@ -55,6 +55,37 @@ const wv = H.dancePose("wave", 0.3);
 ok("wave raises the right wrist above the shoulder", wv.rightWrist.y < wv.rightShoulder.y);
 ok("unknown dance falls back to bounce", JSON.stringify(H.dancePose("nope", 0.4)) === JSON.stringify(H.dancePose("bounce", 0.4)));
 
+/* --- cut-out root motion --- */
+const rmBase = H.rootMotionFromPose(H.basePose());
+ok("rootMotion of standing pose exists", !!rmBase);
+ok("rootMotion standing x is centred", near(rmBase.x, 0.5, 1e-9));
+ok("rootMotion standing y is the hip centre", near(rmBase.y, 0.52, 1e-9));
+ok("rootMotion standing scale is 1", near(rmBase.scale, 1, 0.02));
+ok("rootMotion standing tilt is 0", near(rmBase.tilt, 0, 1e-9));
+ok("rootMotion standing bounce ~0 (straight legs)", rmBase.bounce >= 0 && rmBase.bounce < 0.05);
+const rmShift = H.clonePose(H.basePose());
+Object.keys(rmShift).forEach(k => { rmShift[k].x += 0.2; });
+const rmShifted = H.rootMotionFromPose(rmShift);
+ok("rootMotion follows a sideways shift", near(rmShifted.x, 0.7, 1e-9) && near(rmShifted.scale, 1, 0.02));
+const rmCrouch = H.clonePose(H.basePose());
+rmCrouch.nose.y = 0.30;
+rmCrouch.leftShoulder.y = 0.40; rmCrouch.rightShoulder.y = 0.40;
+rmCrouch.leftElbow.y = 0.50; rmCrouch.rightElbow.y = 0.50;
+rmCrouch.leftWrist.y = 0.60; rmCrouch.rightWrist.y = 0.60;
+rmCrouch.leftHip.y = 0.62; rmCrouch.rightHip.y = 0.62;
+rmCrouch.leftKnee.x = 0.36; rmCrouch.rightKnee.x = 0.64;
+const rmCrouched = H.rootMotionFromPose(rmCrouch);
+ok("rootMotion crouch lowers the hips", near(rmCrouched.y, 0.62, 1e-9));
+ok("rootMotion crouch shrinks scale", rmCrouched.scale > 0.7 && rmCrouched.scale < 0.9);
+ok("rootMotion crouch bounces (knees bent)", rmCrouched.bounce > 0.25);
+const rmTilt = H.clonePose(H.basePose());
+rmTilt.rightShoulder.y += 0.05;
+ok("rootMotion reads shoulder tilt", near(H.rootMotionFromPose(rmTilt).tilt, Math.atan2(0.05, 0.17), 0.01));
+ok("rootMotion null without hips/shoulders", H.rootMotionFromPose({ nose: { x: 0, y: 0, v: 1 } }) === null && H.rootMotionFromPose(null) === null);
+const rmLerp = H.lerpRootMotion(rmBase, rmCrouched, 0.5);
+ok("lerpRootMotion midpoint", near(rmLerp.y, (rmBase.y + rmCrouched.y) / 2, 1e-9) && near(rmLerp.scale, (rmBase.scale + rmCrouched.scale) / 2, 1e-9));
+ok("lerpRootMotion handles nulls", H.lerpRootMotion(null, rmBase, 0.5).y === rmBase.y && H.lerpRootMotion(rmBase, null, 0.5).y === rmBase.y);
+
 /* --- face crops --- */
 const fc = H.faceCropFromBox({ x: 400, y: 200, w: 200, h: 240 }, 1000, 1000);
 ok("faceCrop is square", fc.w === fc.h);
