@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TrendLab — Your face. Every trend.</title>
+<meta name="description" content="Put your face on a dancing puppet that copies any trend, practise trends side-by-side with your camera, and polish photos — all in your browser. Nothing you upload leaves your device.">
+<meta name="theme-color" content="#4f46e5">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:title" content="TrendLab">
+<meta property="og:description" content="Your face. Every trend. A trend puppet, a copy-cam studio and a photo editor — right in your browser.">
+<meta property="og:image" content="banner.png">
+<style>
+  :root { --bg:#0d0f22; --card:#171a33; --line:#2c3060; --text:#eef0ff; --muted:#a5a9d6; --acc:#818cf8; --acc2:#4f46e5; --pink:#f472b6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:680px; margin:0 auto; padding:28px 18px 48px; }
+  h1 { font-size:40px; margin:6px 0 4px; letter-spacing:-.5px; }
+  h1 .lab { color:var(--acc); }
+  .tag { color:var(--muted); font-size:17px; line-height:1.5; margin:0 0 22px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; margin-top:18px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; align-items:center; }
+  button { background:var(--acc2); color:#fff; border:0; border-radius:10px; padding:12px 18px; font-size:15px; font-weight:700; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:600; }
+  button.on { background:var(--acc); color:#0d0f22; }
+  button.rec { background:#e11d48; }
+  button:disabled { opacity:.45; cursor:default; }
+  select, input[type=text] { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:11px 12px; font-size:15px; }
+  input[type=color] { width:46px; height:40px; border:1px solid var(--line); border-radius:10px; background:var(--bg); padding:2px; }
+  input[type=range] { accent-color:var(--acc); }
+  .tabs { display:flex; gap:8px; margin-top:6px; }
+  .tabs button { flex:1; background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .tabs button.on { background:var(--acc2); color:#fff; border-color:var(--acc2); }
+  .status { color:var(--muted); font-size:14px; margin-top:10px; min-height:20px; line-height:1.5; }
+  .note { color:var(--muted); font-size:14px; line-height:1.6; }
+  h2 { font-size:19px; margin:0 0 6px; }
+  h3 { font-size:15.5px; margin:18px 0 6px; color:var(--text); }
+  label.lbl { font-size:13.5px; color:var(--muted); display:block; margin-top:10px; }
+  .stageWrap { display:flex; justify-content:center; margin-top:14px; }
+  canvas.stage { width:min(100%, 360px); aspect-ratio:9/16; border-radius:14px; background:#000; display:block; }
+  canvas.wide { width:100%; border-radius:14px; background:#000; display:block; }
+  .swatches { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .swatch { width:34px; height:34px; border-radius:50%; border:2px solid var(--line); cursor:pointer; padding:0; }
+  .swatch.on { border-color:#fff; transform:scale(1.12); }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .chips button { padding:9px 14px; font-size:14px; }
+  .score { font-size:34px; font-weight:800; margin-top:6px; }
+  .score small { font-size:14px; color:var(--muted); font-weight:600; }
+  #edWrap { position:relative; margin-top:14px; display:none; border-radius:12px; overflow:hidden; }
+  #edCanvas { width:100%; display:block; touch-action:none; }
+  #cropBox { position:absolute; border:2px solid var(--acc); background:rgba(129,140,248,.14); border-radius:6px; touch-action:none; cursor:move; display:none; }
+  #cropHandle { position:absolute; right:-4px; bottom:-4px; width:30px; height:30px; background:var(--acc); border-radius:8px 0 6px 0; cursor:nwse-resize; touch-action:none; }
+  .sliderRow { display:grid; grid-template-columns:96px 1fr 40px; gap:10px; align-items:center; margin-top:8px; font-size:13.5px; color:var(--muted); }
+  .sliderRow output { text-align:right; color:var(--text); }
+  video.preview { width:100%; border-radius:12px; margin-top:12px; background:#000; }
+  footer { margin-top:36px; border-top:1px solid var(--line); padding-top:18px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Trend<span class="lab">Lab</span></h1>
+  <p class="tag">Your face. Every trend. Put your face on a puppet that copies any dance, practise trends side-by-side with your camera, and polish your photos — right in your browser. Nothing you upload ever leaves your device.</p>
+
+  <div class="tabs">
+    <button type="button" class="tabbtn on" data-tab="puppet">🕺 Trend Puppet</button>
+    <button type="button" class="tabbtn" data-tab="copycam">🎥 Copy-Cam</button>
+    <button type="button" class="tabbtn" data-tab="editor">🎨 Photo Editor</button>
+  </div>
+
+  <!-- ============ TREND PUPPET ============ -->
+  <section id="tab-puppet">
+    <div class="card">
+      <h2>1 · Your face</h2>
+      <div class="row">
+        <button id="btnPupPick" type="button">Upload a photo</button>
+        <button id="btnPupSample" type="button" class="ghost">Try the sample face</button>
+      </div>
+      <input type="file" id="pupFile" accept="image/*" style="display:none">
+      <p class="status" id="faceStatus">No photo yet — the puppet is wearing a smiley for now. Upload a photo and your face becomes its head.</p>
+      <div id="faceSliders" style="display:none">
+        <label class="lbl">Face position — left / right <input type="range" id="faceX" min="10" max="90" value="50" style="width:100%"></label>
+        <label class="lbl">Face position — up / down <input type="range" id="faceY" min="10" max="90" value="40" style="width:100%"></label>
+        <label class="lbl">Face size <input type="range" id="faceSize" min="25" max="100" value="62" style="width:100%"></label>
+      </div>
+
+      <h2 style="margin-top:22px">2 · The moves</h2>
+      <div class="row">
+        <button id="srcDance" type="button" class="on">Built-in dances</button>
+        <button id="srcVideo" type="button" class="ghost">Copy a trend video</button>
+      </div>
+      <div id="danceControls">
+        <div class="chips" id="danceChips">
+          <button type="button" class="dancebtn on" data-dance="bounce">🪩 bounce</button>
+          <button type="button" class="dancebtn ghost" data-dance="wave">👋 wave</button>
+          <button type="button" class="dancebtn ghost" data-dance="shuffle">🔀 shuffle</button>
+        </div>
+      </div>
+      <div id="videoControls" style="display:none">
+        <div class="row">
+          <button id="btnPupTrend" type="button">Upload trend video</button>
+          <label style="font-size:14px;color:var(--muted)"><input type="checkbox" id="chkPip" checked> Show the trend video in the corner</label>
+        </div>
+        <input type="file" id="pupTrendFile" accept="video/*" style="display:none">
+        <video id="pupVideo" playsinline loop muted style="display:none"></video>
+        <p class="status" id="poseStatus"></p>
+      </div>
+
+      <h3>Look</h3>
+      <label class="lbl" style="margin-top:4px">Body colour</label>
+      <div class="swatches" id="bodyColors"></div>
+      <label class="lbl">Background</label>
+      <div class="swatches" id="bgColors"></div>
+
+      <div class="stageWrap"><canvas id="stage" class="stage" width="720" height="1280"></canvas></div>
+
+      <div class="row">
+        <button id="btnPupRecord" type="button" class="rec">● Record</button>
+        <span class="status" id="pupRecStatus" style="margin-top:0"></span>
+      </div>
+      <div id="pupPreviewWrap" style="display:none">
+        <video id="pupPreview" class="preview" controls playsinline></video>
+        <div class="row"><a id="pupDownload" href="#" download="trendlab-puppet.webm"><button type="button">Download the video</button></a></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ COPY-CAM ============ -->
+  <section id="tab-copycam" style="display:none">
+    <div class="card">
+      <h2>Copy the trend, side by side</h2>
+      <p class="note">Load a trend video, switch on your camera, and dance along. The trend plays on the left, you on the right — record the pair and, when the pose engine is available, get a live score for how closely your moves match.</p>
+      <div class="row">
+        <button id="btnCcTrend" type="button">Upload trend video</button>
+        <button id="btnCcCam" type="button" class="ghost">Start camera</button>
+      </div>
+      <input type="file" id="ccTrendFile" accept="video/*" style="display:none">
+      <video id="ccTrendVideo" playsinline loop muted style="display:none"></video>
+      <video id="ccCamVideo" playsinline muted style="display:none"></video>
+      <canvas id="ccCanvas" class="wide" width="1280" height="720" style="margin-top:14px"></canvas>
+      <div class="score"><span id="ccScore">–</span> <small id="ccScoreLabel">move-match score</small></div>
+      <p class="status" id="ccStatus">Add a trend video and start your camera to begin.</p>
+      <div class="row">
+        <button id="btnCcRecord" type="button" class="rec">● Record</button>
+        <span class="status" id="ccRecStatus" style="margin-top:0"></span>
+      </div>
+      <div id="ccPreviewWrap" style="display:none">
+        <video id="ccPreview" class="preview" controls playsinline></video>
+        <div class="row"><a id="ccDownload" href="#" download="trendlab-copycam.webm"><button type="button">Download the video</button></a></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PHOTO EDITOR ============ -->
+  <section id="tab-editor" style="display:none">
+    <div class="card">
+      <h2>Polish a photo</h2>
+      <div class="row">
+        <button id="btnEdPick" type="button">Upload a photo</button>
+        <button id="btnEdSample" type="button" class="ghost">Try the sample photo</button>
+      </div>
+      <input type="file" id="edFile" accept="image/*" style="display:none">
+
+      <div id="edWrap">
+        <canvas id="edCanvas" width="1080" height="1080"></canvas>
+        <div id="cropBox"><div id="cropHandle"></div></div>
+      </div>
+      <p class="status" id="edStatus"></p>
+
+      <div id="edControls" style="display:none">
+        <h3>Filters</h3>
+        <div class="chips" id="filterChips"></div>
+
+        <h3>Adjust</h3>
+        <div id="edSliders"></div>
+        <div class="row"><button id="btnEdReset" type="button" class="ghost">Reset adjustments</button></div>
+
+        <h3>Turn &amp; flip</h3>
+        <div class="row">
+          <button id="btnRotate" type="button" class="ghost">⟳ Rotate 90°</button>
+          <button id="btnFlipH" type="button" class="ghost">⇋ Flip sideways</button>
+          <button id="btnFlipV" type="button" class="ghost">⇅ Flip upside down</button>
+        </div>
+
+        <h3>Crop</h3>
+        <div class="chips">
+          <button type="button" class="croppreset ghost" data-aspect="">Free</button>
+          <button type="button" class="croppreset ghost" data-aspect="1">1 : 1</button>
+          <button type="button" class="croppreset ghost" data-aspect="0.8">4 : 5</button>
+          <button type="button" class="croppreset ghost" data-aspect="0.5625">9 : 16</button>
+          <button type="button" id="btnCropReset" class="ghost">Full photo</button>
+        </div>
+        <p class="note">Drag the box to move it, drag its corner to resize. The download uses exactly what's inside the box.</p>
+
+        <h3>Add text</h3>
+        <div class="row">
+          <input type="text" id="txtInput" placeholder="Type something…" style="flex:1;min-width:160px">
+          <input type="color" id="txtColor" value="#ffffff">
+        </div>
+        <label class="lbl">Text size <input type="range" id="txtSize" min="3" max="16" value="7" style="width:100%"></label>
+        <p class="note">Drag the text on the photo to place it. Clear the box to remove it.</p>
+
+        <div class="row"><button id="btnEdDownload" type="button">Download PNG</button></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="card">
+    <h2>Honest limits</h2>
+    <p class="note">The puppet is a cartoon — your face on a drawn body that follows the moves. This is not the realistic AI video apps that swap a real dancer's body for yours; those need big GPU models in the cloud, and nothing here pretends to be that. Pose tracking (for trend videos and the Copy-Cam score) runs a Google MediaPipe model entirely on your device, downloaded once from a CDN — if it can't load, the built-in dances, the side-by-side recorder and the editor still work, and the score simply says so. Recordings save as MP4 where your browser supports it and WebM everywhere else. Everything — photos, videos, camera — stays on your device; there is no server and nothing is uploaded.</p>
+  </div>
+
+  <footer>
+    <div style="font-weight:700;margin-bottom:6px;">More from Bangees</div>
+    <nav style="font-size:14.5px;line-height:2;"><a href="https://iambangees.github.io/agent-roll-call/" style="color:#cfe0ff;text-decoration:none;">Agent Roll Call</a> · <a href="https://iambangees.github.io/name-atlas/" style="color:#cfe0ff;text-decoration:none;">Name Atlas</a> · <a href="https://iambangees.github.io/naira-lens/" style="color:#cfe0ff;text-decoration:none;">Naira Lens</a> · <a href="https://iambangees.github.io/aeris/" style="color:#cfe0ff;text-decoration:none;">Aeris</a> · <a href="https://iambangees.github.io/memelab/" style="color:#cfe0ff;text-decoration:none;">MemeLab</a> · <a href="https://iambangees.github.io/vidgrab/" style="color:#cfe0ff;text-decoration:none;">VidGrab</a> · <a href="https://iambangees.github.io/pic-to-draw/" style="color:#cfe0ff;text-decoration:none;">PicToDraw</a> · <a href="https://iambangees.github.io/text-lens/" style="color:#cfe0ff;text-decoration:none;">Text Lens</a> · <a href="https://iambangees.github.io/agent-cards/" style="color:#cfe0ff;text-decoration:none;">Agent Cards</a> · <a href="https://iambangees.github.io/claim-checker/" style="color:#cfe0ff;text-decoration:none;">Claim Checker</a> · <a href="https://iambangees.github.io/bet-diary/" style="color:#cfe0ff;text-decoration:none;">Bet Diary</a> · <a href="https://iambangees.github.io/qr-maker/" style="color:#cfe0ff;text-decoration:none;">QR Maker</a> · <a href="https://iambangees.github.io/scan-to-3d/" style="color:#cfe0ff;text-decoration:none;">Scan to 3D</a> · <a href="https://iambangees.github.io/share-fly/" style="color:#cfe0ff;text-decoration:none;">Share Fly</a> · <a href="https://iambangees.github.io/in-game-me/" style="color:#cfe0ff;text-decoration:none;">In-Game-Me</a> · <a href="https://iambangees.github.io/certified-signee/" style="color:#cfe0ff;text-decoration:none;">Certified Signee</a> · <a href="https://iambangees.github.io/show-picker/" style="color:#cfe0ff;text-decoration:none;">Show Picker</a> · <a href="https://iambangees.github.io/beat-lab/" style="color:#cfe0ff;text-decoration:none;">Beat Lab</a> · <a href="https://iambangees.github.io/pipe-dash/" style="color:#cfe0ff;text-decoration:none;">Pipe Dash</a> · <a href="https://iambangees.github.io/bangees-services/" style="color:#cfe0ff;text-decoration:none;">Bangees Services</a> · <a href="https://discaro.vercel.app" style="color:#cfe0ff;text-decoration:none;">Discaro</a></nav>
+  </footer>
+</div>
+<script src="helpers.js"></script>
+<script src="app.js"></script>
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
+  }
+</script>
+</body>
+</html>
