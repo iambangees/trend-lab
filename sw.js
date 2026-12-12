@@ -1,6 +1,6 @@
 /* TrendLab service worker — network-first so updates land immediately;
    cache is only an offline fallback. */
-var CACHE = "trendlab-v5";
+var CACHE = "trendlab-v6";
 var CORE = ["./", "./index.html", "./app.js", "./helpers.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./sample.jpg", "./sample-face.jpg"];
 
 self.addEventListener("install", function (e) {
